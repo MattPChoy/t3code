@@ -44,6 +44,7 @@ import { isEncodableFormat, MAX_SYNTHESIS_BYTES, streamingMp3Encoder } from "./s
 import * as ServerSettings from "../serverSettings.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import { applySpeechAliases, speechRecognitionWords } from "./customWords.ts";
+import * as SpeechRecordingStore from "./SpeechRecordingStore.ts";
 import { removeSpeechFillerWords } from "./fillerWords.ts";
 import { decodeSpeechPcm, SpeechInvalidAudioError } from "./SpeechService.ts";
 import { alignedWords, mp3Duration, type CharacterAlignment } from "./synthesisTimings.ts";
@@ -314,6 +315,7 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const settings = yield* ServerSettings.ServerSettingsService;
     const resolver = yield* SecretResolver.SecretResolver;
+    const recordings = yield* SpeechRecordingStore.SpeechRecordingStore;
     const http = yield* HttpClient.HttpClient;
     const scope = yield* Effect.scope;
     const credentials = settings.getSettings.pipe(
@@ -877,11 +879,19 @@ export const layer = Layer.effect(
           EnvironmentSpeechTranscriptionResult,
         )(response).pipe(Effect.mapError(unavailable));
         const corrected = applySpeechAliases(text, options.speechCustomWords);
-        return (
+        const transcript = (
           options.speechRemoveFillerWords
             ? removeSpeechFillerWords(corrected, language, options.speechCorrectionWord)
             : corrected
         ).trim();
+        yield* recordings.record({
+          audio: { bytes: pcm, encoding },
+          transcript,
+          source: "cloud",
+          modelId: model ?? provider,
+          language: language === "auto" ? undefined : language,
+        });
+        return transcript;
       },
       (effect, provider) =>
         effect.pipe(

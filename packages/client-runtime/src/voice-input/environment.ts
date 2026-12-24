@@ -16,6 +16,8 @@ import {
   type CloudSpeechModelId,
   type CloudSpeechProvider,
   type EnvironmentSpeechModelDownload,
+  type EnvironmentSpeechRecordingsDeleteRequest,
+  type EnvironmentSpeechRecordingUpdateRequest,
   type SpeechAcceleration,
   type SpeechModelUnloadTimeout,
   type SpeechTranscriptionOptions,
@@ -431,6 +433,61 @@ export const removeEnvironmentSpeechModel = (prepared: PreparedConnection, model
       prewarms.delete(prepared);
       return client.removeModel({ headers, payload: { modelId } });
     },
+  });
+
+export const listEnvironmentSpeechRecordings = (prepared: PreparedConnection) =>
+  request({
+    group: "voice",
+    prepared,
+    method: "GET",
+    path: (urls) => urls.recordings(),
+    run: ({ client, headers }) => client.recordings({ headers }),
+  });
+
+/** WAV bytes, fetched with the environment's credentials; players load them from a blob URL. */
+export const getEnvironmentSpeechRecordingAudio = (prepared: PreparedConnection, id: string) =>
+  request({
+    group: "voice",
+    prepared,
+    method: "GET",
+    timeoutMs: 2 * 60_000,
+    path: (urls) => urls.recordingAudio({ params: { id } }),
+    run: ({ client, headers }) => client.recordingAudio({ headers, params: { id } }),
+  });
+
+export const updateEnvironmentSpeechRecording = (
+  prepared: PreparedConnection,
+  payload: EnvironmentSpeechRecordingUpdateRequest,
+) =>
+  request({
+    group: "voice",
+    prepared,
+    method: "POST",
+    path: (urls) => urls.updateRecording(),
+    run: ({ client, headers }) => client.updateRecording({ headers, payload }),
+  });
+
+export const deleteEnvironmentSpeechRecordings = (
+  prepared: PreparedConnection,
+  payload: EnvironmentSpeechRecordingsDeleteRequest,
+) =>
+  request({
+    group: "voice",
+    prepared,
+    method: "POST",
+    path: (urls) => urls.deleteRecordings(),
+    run: ({ client, headers }) => client.deleteRecordings({ headers, payload }),
+  });
+
+export const exportEnvironmentSpeechRecordings = (prepared: PreparedConnection) =>
+  request({
+    group: "voice",
+    prepared,
+    method: "POST",
+    // Copies every saved recording.
+    timeoutMs: 5 * 60_000,
+    path: (urls) => urls.exportRecordings(),
+    run: ({ client, headers }) => client.exportRecordings({ headers }),
   });
 
 const prewarmEnvironmentSpeechModel = Effect.fn(

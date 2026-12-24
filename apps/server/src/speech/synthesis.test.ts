@@ -12,6 +12,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
+import * as SpeechRecordingFixtures from "../../testkit/SpeechRecordingFixtures.ts";
 import { localSynthesisLanguage, localSynthesisRuntime } from "./LocalSpeechSynthesis.ts";
 import {
   encodeMp3,
@@ -296,6 +297,7 @@ it.effect("lists ElevenLabs voices by name and sends its key only in its own hea
     }).pipe(
       Effect.provide(
         CloudSpeech.layer.pipe(
+          Layer.provide(SpeechRecordingFixtures.layer),
           Layer.provide(SecretResolverLayer.layer),
           Layer.provide(NodeCrypto.layerSecureRandom),
           Layer.provide(NodeServices.layer),
@@ -347,6 +349,7 @@ it.effect("places ElevenLabs word timings of later pieces after the earlier piec
     }).pipe(
       Effect.provide(
         CloudSpeech.layer.pipe(
+          Layer.provide(SpeechRecordingFixtures.layer),
           Layer.provide(SecretResolverLayer.layer),
           Layer.provide(NodeCrypto.layerSecureRandom),
           Layer.provide(NodeServices.layer),
@@ -637,6 +640,7 @@ it.effect.each(["xai", "openrouter"] as const)(
       yield* program.pipe(
         Effect.provide(
           CloudSpeech.layer.pipe(
+            Layer.provide(SpeechRecordingFixtures.layer),
             Layer.provide(SecretResolverLayer.layer),
             Layer.provide(NodeCrypto.layerSecureRandom),
             Layer.provide(NodeServices.layer),

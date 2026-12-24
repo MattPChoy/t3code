@@ -15,6 +15,7 @@ import { expect, vi } from "vite-plus/test";
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
+import * as SpeechRecordingFixtures from "../../testkit/SpeechRecordingFixtures.ts";
 
 // ElevenLabs takes its key in its own header; the others take a bearer token.
 const sentKey = (init: RequestInit | undefined) => {
@@ -37,6 +38,7 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
       const service = yield* CloudSpeech.CloudSpeech.pipe(
         Effect.provide(
           CloudSpeech.layer.pipe(
+            Layer.provide(SpeechRecordingFixtures.layer),
             Layer.provide(NodeServices.layer),
             Layer.provide(FetchHttpClient.layer),
             Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
@@ -183,6 +185,7 @@ it.effect.each([
       const service = yield* CloudSpeech.CloudSpeech.pipe(
         Effect.provide(
           CloudSpeech.layer.pipe(
+            Layer.provide(SpeechRecordingFixtures.layer),
             Layer.provide(NodeServices.layer),
             Layer.provide(FetchHttpClient.layer),
             Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
@@ -219,6 +222,7 @@ it.effect("splits CJK replies into pieces of at most 1,000 characters", () =>
     const service = yield* CloudSpeech.CloudSpeech.pipe(
       Effect.provide(
         CloudSpeech.layer.pipe(
+          Layer.provide(SpeechRecordingFixtures.layer),
           Layer.provide(SecretResolverLayer.layer),
           Layer.provide(NodeCrypto.layerSecureRandom),
           Layer.provide(NodeServices.layer),
@@ -255,6 +259,7 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
     const service = yield* CloudSpeech.CloudSpeech.pipe(
       Effect.provide(
         CloudSpeech.layer.pipe(
+          Layer.provide(SpeechRecordingFixtures.layer),
           Layer.provide(SecretResolverLayer.layer),
           Layer.provide(NodeCrypto.layerSecureRandom),
           Layer.provide(NodeServices.layer),
@@ -316,6 +321,7 @@ it.effect("keeps what the provider said on a failed transcription, for the serve
     const service = yield* CloudSpeech.CloudSpeech.pipe(
       Effect.provide(
         CloudSpeech.layer.pipe(
+          Layer.provide(SpeechRecordingFixtures.layer),
           Layer.provide(SecretResolverLayer.layer),
           Layer.provide(NodeCrypto.layerSecureRandom),
           Layer.provide(NodeServices.layer),
@@ -362,6 +368,7 @@ it.effect("keeps the status-specific reason when the provider's error body stall
     const service = yield* CloudSpeech.CloudSpeech.pipe(
       Effect.provide(
         CloudSpeech.layer.pipe(
+          Layer.provide(SpeechRecordingFixtures.layer),
           Layer.provide(SecretResolverLayer.layer),
           Layer.provide(NodeCrypto.layerSecureRandom),
           Layer.provide(NodeServices.layer),
@@ -403,6 +410,7 @@ it.effect(
       return await catalog.promise;
     });
     const cloudLayer = CloudSpeech.layer.pipe(
+      Layer.provide(SpeechRecordingFixtures.layer),
       Layer.provide(SecretResolverLayer.layer),
       Layer.provide(NodeCrypto.layerSecureRandom),
       Layer.provide(NodeServices.layer),

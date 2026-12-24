@@ -37,6 +37,7 @@ import * as OpenRouterSignIn from "./OpenRouterSignIn.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
+import * as SpeechRecordingStore from "./SpeechRecordingStore.ts";
 import * as SpeechService from "./SpeechService.ts";
 import * as MathSpeech from "./MathSpeech.ts";
 import * as SpeechSynthesisStreams from "./synthesisStreams.ts";
@@ -80,6 +81,21 @@ const mapSpeechError = <A, R>(effect: Effect.Effect<A, SpeechService.SpeechError
             ? SpeechModelStore.describeSpeechModelDownloadFailure(error.cause)
             : undefined,
         ),
+    }),
+  );
+
+const mapRecordingError = <A, R>(
+  effect: Effect.Effect<
+    A,
+    | SpeechRecordingStore.SpeechRecordingNotFoundError
+    | SpeechRecordingStore.SpeechRecordingStoreError,
+    R
+  >,
+) =>
+  effect.pipe(
+    Effect.catchTags({
+      SpeechRecordingNotFoundError: () => failEnvironmentInvalidRequest("invalid_command"),
+      SpeechRecordingStoreError: (error) => failEnvironmentInternal("internal_error", error),
     }),
   );
 
@@ -153,6 +169,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
   "voice",
   Effect.fnUntraced(function* (handlers) {
     const speech = yield* SpeechService.SpeechService;
+    const recordings = yield* SpeechRecordingStore.SpeechRecordingStore;
     const cloud = yield* CloudSpeech.CloudSpeech;
     const openRouter = yield* OpenRouterSignIn.OpenRouterSignIn;
     const environment = yield* ServerEnvironment.ServerEnvironment;
@@ -482,6 +499,43 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
           return yield* speech
             .removeModel(args.payload.modelId)
             .pipe(mapSpeechError, Effect.flatMap(withoutHostPaths));
+        }),
+      )
+      .handle(
+        "recordings",
+        Effect.fn("environment.voice.recordings")(function* (args) {
+          yield* guard(args.endpoint.identifier);
+          return yield* recordings.list.pipe(mapRecordingError);
+        }),
+      )
+      .handle(
+        "recordingAudio",
+        Effect.fn("environment.voice.recordingAudio")(function* (args) {
+          yield* guard(args.endpoint.identifier);
+          return yield* recordings.audio(args.params.id).pipe(mapRecordingError);
+        }),
+      )
+      .handle(
+        "updateRecording",
+        Effect.fn("environment.voice.updateRecording")(function* (args) {
+          yield* guard(args.endpoint.identifier, AuthSettingsWriteScope);
+          return yield* recordings.update(args.payload).pipe(mapRecordingError);
+        }),
+      )
+      .handle(
+        "deleteRecordings",
+        Effect.fn("environment.voice.deleteRecordings")(function* (args) {
+          yield* guard(args.endpoint.identifier, AuthSettingsWriteScope);
+          return yield* recordings.remove(args.payload).pipe(mapRecordingError);
+        }),
+      )
+      .handle(
+        "exportRecordings",
+        Effect.fn("environment.voice.exportRecordings")(function* (args) {
+          yield* guard(args.endpoint.identifier, AuthSettingsWriteScope);
+          const { path, count } = yield* recordings.exportDataset.pipe(mapRecordingError);
+          const session = yield* EnvironmentAuthenticatedPrincipal;
+          return session.scopes.has(AuthFilesystemReadScope) ? { path, count } : { count };
         }),
       )
       .handle(

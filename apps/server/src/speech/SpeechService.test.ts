@@ -1,7 +1,9 @@
 import { expect, vi } from "vite-plus/test";
 import { it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Deferred from "effect/Deferred";
 import * as TestClock from "effect/testing/TestClock";
 import * as Fiber from "effect/Fiber";
@@ -13,6 +15,8 @@ import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts/speech"
 import * as ServerSettings from "../serverSettings.ts";
 import * as SpeechCleanupTagger from "./cleanup/CleanupTagger.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
+import * as SpeechRecordingStore from "./SpeechRecordingStore.ts";
+import * as ServerConfig from "../config.ts";
 import * as SpeechService from "./SpeechService.ts";
 import type { loadNativeSpeechModel } from "./native.ts";
 import { SILERO_VAD } from "./silero.ts";
@@ -86,8 +90,11 @@ const makeHarness = (initialModelId = PRIMARY_MODEL_ID) => {
     Layer.provide(nativeRuntime),
     Layer.provide(store),
     Layer.provide(cleanupTagger),
+    Layer.provideMerge(SpeechRecordingStore.layer),
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-speech-recordings-" })),
+    Layer.provide(NodeCrypto.layerSecureRandom),
     Layer.provideMerge(ServerSettings.layerTest({ speechModelId: initialModelId })),
-    Layer.provide(NodeServices.layer),
+    Layer.provideMerge(NodeServices.layer),
   );
   return { native, loadNative, download, readyModels, layer };
 };
@@ -842,5 +849,66 @@ it.effect("recovers Auto stream finalization on a fresh CPU worker with retained
     ]);
     yield* speech.selectModel(FALLBACK_MODEL_ID);
     expect(cpu.dispose).toHaveBeenCalledOnce();
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("saves batch and streamed dictations only while the environment opted in", () => {
+  const { layer } = makeHarness();
+  return Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    const recordings = yield* SpeechRecordingStore.SpeechRecordingStore;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const dictate = Effect.gen(function* () {
+      yield* speech.transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+      const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+      yield* stream.feed(pcm());
+      yield* stream.feed(pcm());
+      yield* stream.finish;
+    }).pipe(Effect.scoped);
+    yield* dictate;
+    expect((yield* recordings.list).recordings).toEqual([]);
+
+    yield* settings.updateSettings({ speechSaveRecordings: true });
+    yield* dictate;
+    const { recordings: saved, summary } = yield* recordings.list;
+    expect(saved.map((entry) => [entry.transcript, entry.text, entry.reviewed])).toEqual([
+      ["hello", "hello", false],
+      ["hello", "hello", false],
+    ]);
+    // One sample from the batch upload, and both streamed chunks: nothing was dropped.
+    expect(summary.totalBytes).toBe(44 + 2 + 44 + 4);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("corrects, exports and deletes saved recordings", () => {
+  const { layer } = makeHarness();
+  return Effect.gen(function* () {
+    const recordings = yield* SpeechRecordingStore.SpeechRecordingStore;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const fs = yield* FileSystem.FileSystem;
+    yield* settings.updateSettings({ speechSaveRecordings: true });
+    yield* recordings.record({
+      audio: { samples: [new Float32Array(16_000)] },
+      transcript: "helo",
+      source: "local",
+    });
+    const id = (yield* recordings.list).recordings[0]!.id;
+    yield* recordings.update({ id, text: "hello", reviewed: true });
+
+    const exported = yield* recordings.exportDataset;
+    const manifest = yield* fs.readFileString(`${exported.path}/metadata.jsonl`);
+    expect(JSON.parse(manifest.trim())).toEqual({
+      file_name: `audio/${id}.wav`,
+      audio_filepath: `audio/${id}.wav`,
+      duration: 1,
+      text: "hello",
+      reviewed: true,
+    });
+    expect(yield* fs.exists(`${exported.path}/audio/${id}.wav`)).toBe(true);
+
+    expect(yield* recordings.remove({ all: true })).toMatchObject({ count: 0, totalBytes: 0 });
+    expect(yield* Effect.flip(recordings.audio(id))).toMatchObject({
+      _tag: "SpeechRecordingNotFoundError",
+    });
   }).pipe(Effect.provide(layer));
 });

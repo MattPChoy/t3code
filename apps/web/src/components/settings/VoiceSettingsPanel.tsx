@@ -133,6 +133,7 @@ import {
 import { SpeechLanguageSelect } from "./SpeechLanguageSelect";
 import { filterSpeechModels, type SpeechModelSort } from "./speechModelBrowser";
 import { AdvancedSettings, useAdvancedSettingsOpen } from "./AdvancedSettings";
+import { useTrainingDataEnvironment, VoiceTrainingData } from "./VoiceTrainingData";
 import { ModelCatalogToolbar } from "./ModelCatalogToolbar";
 import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
@@ -1463,6 +1464,7 @@ export function VoiceSettingsPanel() {
     ? null
     : (destination.prepared ?? localDefaultPrepared);
   const catalog = useVoiceModels(prepared);
+  const trainingData = useTrainingDataEnvironment(destination);
 
   const microphoneRefreshId = useRef(0);
   const refreshMicrophones = useStableCallback(async () => {
@@ -1552,6 +1554,7 @@ export function VoiceSettingsPanel() {
     "speech-project-dictionary",
     "speech-post-processing-model",
     "speech-correction-word",
+    "speech-save-recordings",
   ];
 
   return (
@@ -1572,6 +1575,7 @@ export function VoiceSettingsPanel() {
         "speech-post-processing-model":
           cleanupEnabled && settingsScope ? undefined : "speech-post-processing",
         "speech-correction-word": cleanupEnabled ? undefined : "speech-post-processing",
+        "speech-save-recordings": trainingData ? undefined : "voice-transcription-destination",
       }}
     >
       <SettingsSection id="voice-transcription" title={gt`Transcription`}>
@@ -2099,6 +2103,11 @@ export function VoiceSettingsPanel() {
                   />
                 }
               />
+            </AdvancedGroup>
+          ) : null}
+          {trainingData ? (
+            <AdvancedGroup title={gt`Training data`}>
+              <VoiceTrainingData target={trainingData} />
             </AdvancedGroup>
           ) : null}
         </AdvancedSettings>

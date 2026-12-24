@@ -257,6 +257,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   voicePcm16: Schema.optionalKey(Schema.Boolean),
   /** Both modes forward AAC to compatible providers. Decode also supports local STT and WAV-only providers. */
   voiceM4a: Schema.optionalKey(Schema.Literals(["passthrough", "decode"])),
+  /** The environment can save dictation recordings and serves /api/voice/recordings. */
+  voiceTrainingRecordings: Schema.optionalKey(Schema.Boolean),
   /**
    * The server config's flags of the same names. A server that names them here lets a client
    * load the shell snapshot before the socket opens, and answers its `resumeFrom`.
