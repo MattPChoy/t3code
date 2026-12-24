@@ -5,6 +5,7 @@ import {
   getEnvironmentSpeechModels,
   getEnvironmentSpeechStatus,
   getSpeechModelDownloadOutcome,
+  pickAudioGrant,
   prewarmEnvironmentSpeech,
   selectEnvironmentSpeechModel,
   speechModelDownloadErrorDetail,
@@ -43,19 +44,25 @@ import {
 import { useIsClientHostEnvironment } from "../state/clientHostEnvironment";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
-import { useEnvironmentScope, usePreparedConnection } from "../state/session";
+import {
+  environmentSession,
+  sessionHasScope,
+  useEnvironmentScope,
+  usePreparedConnection,
+} from "../state/session";
 import { useAppleSpeechLocales } from "./appleSpeech";
 import { preferredSpeechLanguages } from "./preferredSpeechLanguages";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import {
+  addAudioDestination,
   bindAudioGrant,
-  chooseAudioDestination,
-  useAudioChoice,
+  useAudioPriority,
   useRawAudioChoice,
 } from "./voiceConsent";
 import {
   IDLE_VOICE_STATE,
   presentVoiceOwner,
+  usePinnedVoiceGrantId,
   useRetainedVoiceInputSession,
   useVoiceInputSessionActivity,
   useVoiceInputSessionSnapshot,
@@ -150,29 +157,82 @@ type HookInput = {
   readonly persistentDraft?: VoiceInputPersistentDraft | undefined;
 };
 
+/** How one priority entry stands right now. */
+export type VoiceDestinationStatus =
+  | "in-use"
+  | "available"
+  | "offline"
+  | "unsupported"
+  | "no-access";
+
+// The connection to transcribe on, or why there is none. Keyed by capability and environment.
+const environmentDestinationAtom = Atom.family((key: string) => {
+  const [capability, environmentId] = key.split("\n") as [
+    "voiceTranscription" | "cloudVoiceTranscription",
+    EnvironmentId,
+  ];
+  return Atom.make((get) => {
+    const presentation = get(environmentPresentations.presentationAtom(environmentId));
+    if (presentation?.connection.phase !== "connected") return "offline";
+    if (presentation.serverConfig?.environment.capabilities[capability] !== true)
+      return "unsupported";
+    const session = get(environmentSession.sessionStateAtom(environmentId));
+    if (!sessionHasScope(session, AuthOrchestrationOperateScope)) return "no-access";
+    const prepared = get(environmentSession.preparedConnectionValueAtom(environmentId));
+    return Option.getOrElse(prepared, () => "offline" as const);
+  });
+});
+
+const environmentDestinationsAtom = Atom.family((key: string) =>
+  Atom.make((get) =>
+    key.split("\t").map((entry) => (entry ? get(environmentDestinationAtom(entry)) : null)),
+  ),
+);
+
 /**
- * Dictation audio leaves this device only for the environment the person chose, and the
- * recording is abandoned the moment that choice changes or its connection drops. Apple Speech
- * ("device") and `localDefaultEnvironmentId`, the environment on this same machine, keep audio
- * on the device; the latter becomes a grant only on a mic press.
+ * Audio goes only to a listed destination: the best usable one, or the one a recording started on.
+ * Apple Speech ("device") and `localDefaultEnvironmentId`, this same machine, keep it on the
+ * device; the latter is listed only on a mic press. With no usable entry, the first is shown.
  */
 export function useVoiceTranscriptionDestination() {
   const gt = useGT();
   const hydrated = useClientSettingsHydrated();
-  const choice = useAudioChoice();
-  const grant = choice === "off" ? null : choice;
+  const priority = useAudioPriority();
+  const list = (hydrated ? priority : null) ?? [];
   const appleSpeechAvailable = useAppleSpeechLocales().length > 0;
-  const device = hydrated && grant?.destination.kind === "device";
+  // One key per entry, so the states line up with the list; "" holds a device entry's place.
+  const environmentStates = useAtomValue(
+    environmentDestinationsAtom(
+      list
+        .map(({ destination }) =>
+          destination.kind === "device"
+            ? ""
+            : `${destination.kind === "cloud" ? "cloudVoiceTranscription" : "voiceTranscription"}\n${destination.environmentId}`,
+        )
+        .join("\t"),
+    ),
+  );
+  const states = list.map(({ destination }, index) => {
+    if (destination.kind !== "device") return environmentStates[index] ?? "offline";
+    return appleSpeechAvailable ? "device" : "unsupported";
+  });
+  const isUsable = (_: unknown, index: number) => {
+    const state = states[index];
+    return state === "device" || typeof state === "object";
+  };
+  const pinnedId = usePinnedVoiceGrantId();
+  const picked =
+    pickAudioGrant(list, (grant, index) => grant.id === pinnedId && isUsable(grant, index)) ??
+    pickAudioGrant(list, isUsable);
+  const grant = picked?.grant ?? list[0] ?? null;
+  const state = states[picked?.index ?? 0];
+  const device = grant?.destination.kind === "device";
   const environmentId =
-    hydrated && grant && grant.destination.kind !== "device"
-      ? grant.destination.environmentId
-      : null;
-  const environmentPresentationAtom =
+    grant && grant.destination.kind !== "device" ? grant.destination.environmentId : null;
+  const environmentLabel = useAtomValue(
     environmentId === null
       ? NULL_PRESENTATION_ATOM
-      : environmentPresentations.presentationAtom(environmentId);
-  const environmentLabel = useAtomValue(
-    environmentPresentationAtom,
+      : environmentPresentations.presentationAtom(environmentId),
     (presentation) => presentation?.entry.target.label ?? null,
   );
   const clientHost = useIsClientHostEnvironment(environmentId);
@@ -185,21 +245,13 @@ export function useVoiceTranscriptionDestination() {
     (presentation) =>
       presentation?.serverConfig?.environment.capabilities.voiceTranscription === true,
   );
-  const connection = Option.getOrNull(usePreparedConnection(environmentId));
-  const canDictate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const cloud = grant?.destination.kind === "cloud" ? grant.destination : undefined;
   const provider = cloud?.provider;
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
-  const supported = useAtomValue(
-    environmentPresentationAtom,
-    (presentation) =>
-      presentation?.serverConfig?.environment.capabilities[
-        provider ? "cloudVoiceTranscription" : "voiceTranscription"
-      ] === true,
-  );
+  const unchosen = hydrated && priority === null;
   return {
-    ...(hydrated && choice === null ? { offerFirstRunSetup: true } : {}),
-    ...(hydrated && choice === null && primaryIsClientHost && primaryTranscribes
+    ...(unchosen ? { offerFirstRunSetup: true } : {}),
+    ...(unchosen && primaryIsClientHost && primaryTranscribes
       ? { localDefaultEnvironmentId: primaryEnvironmentId }
       : {}),
     // The chosen environment runs on this machine.
@@ -214,7 +266,19 @@ export function useVoiceTranscriptionDestination() {
       : provider && environmentLabel !== null
         ? gt`${{ provider: CLOUD_SPEECH_LABELS[provider] }} via ${{ environment: environmentLabel }}`
         : environmentLabel,
-    prepared: supported && canDictate ? connection : null,
+    prepared: typeof state === "object" ? state : null,
+    /** Rank of the entry dictation uses, or null when none is usable. */
+    entryIndex: picked?.index ?? null,
+    entries: list.map((entry, index) => {
+      const state = states[index]!;
+      const status: VoiceDestinationStatus =
+        index === picked?.index
+          ? "in-use"
+          : typeof state === "object" || state === "device"
+            ? "available"
+            : state;
+      return { grant: entry, status };
+    }),
   };
 }
 
@@ -624,7 +688,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
           window.setTimeout(() => {
             if (grantedPressRef.current === press) dropGrantedPress();
           }, GRANT_RESUME_WINDOW_MS);
-          chooseAudioDestination({ kind: "environment", environmentId });
+          addAudioDestination({ kind: "environment", environmentId });
         });
         return;
       }

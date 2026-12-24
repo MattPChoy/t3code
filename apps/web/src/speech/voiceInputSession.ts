@@ -147,6 +147,7 @@ export class VoiceInputSession {
   private readonly activityListeners = new Set<() => void>();
   private readonly levelListeners = new Set<() => void>();
   private disposed = false;
+  private pinned = false;
   private onSpeechStatus: ((status: EnvironmentSpeechStatus) => void) | undefined;
 
   constructor(key: SessionKey) {
@@ -312,7 +313,11 @@ export class VoiceInputSession {
           recordingStartedAt,
           sendPending: voiceInputBlocksSubmission(state) && this.pendingSubmission !== null,
         });
-        if (this.target?.attachRecording) {
+        // Level and preview churn must not wake every registry reader: only an attaching
+        // recording, or a change in whether this session pins its grant, is news to them.
+        const pins = this.pinsGrant();
+        if (this.target?.attachRecording || pins !== this.pinned) {
+          this.pinned = pins;
           for (const listener of registryListeners) listener();
         }
         if (state.phase !== "recording" && state.phase !== "transcribing")
@@ -328,6 +333,12 @@ export class VoiceInputSession {
         }
       },
     });
+  }
+
+  /** A transcription and its error stay with their destination until the session is idle. */
+  pinsGrant(): boolean {
+    const { target } = this.snapshot;
+    return target !== null && !target.attachRecording && this.state.phase !== "idle";
   }
 
   get state(): VoiceInputState {
@@ -521,6 +532,15 @@ function activeRecording() {
       return session;
   }
   return null;
+}
+
+function pinnedGrantId() {
+  for (const session of sessions.keys()) if (session.pinsGrant()) return session.key.grantId;
+  return null;
+}
+
+export function usePinnedVoiceGrantId() {
+  return useSyncExternalStore(subscribeRegistry, pinnedGrantId);
 }
 
 export function useRetainedVoiceInputSession(input: {

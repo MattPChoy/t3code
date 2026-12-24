@@ -2589,6 +2589,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           <ComposerSpeechControls
             floatingStatus
             download={speechDownload}
+            destinationLabel={speechInput.transcriptionEnvironmentLabel}
             state={speechInput.state}
             shortcutLabel={dictationShortcutLabel}
             rawAudio={speechInput.rawAudio}

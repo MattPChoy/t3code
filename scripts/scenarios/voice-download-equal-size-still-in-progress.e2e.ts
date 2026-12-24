@@ -44,8 +44,8 @@ test(
     );
 
     await t3.open("/settings/voice");
-    await screen.getByRole("combobox", "Transcribe with").tap();
-    await screen.getByRole("option").nth(1).tap();
+    await screen.getByRole("combobox", "Add destination").tap();
+    await screen.getByRole("option").nth(0).tap();
     const progress = screen.getByText(/^\d+% downloaded$/);
     await progress.waitFor();
     await app.screenshot("final-write-pending");

@@ -87,6 +87,7 @@ export function TextFieldSpeechControls({
         <ComposerSpeechControls
           size="compact"
           state={speech.state}
+          destinationLabel={speech.transcriptionEnvironmentLabel}
           shortcutLabel={speech.shortcutLabel}
           disabled={disabled}
           onStart={() => void speech.start()}

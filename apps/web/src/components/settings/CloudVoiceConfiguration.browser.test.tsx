@@ -9,7 +9,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import "~/index.css";
-import { chooseAudioDestination } from "../../speech/voiceConsent";
+import { chooseAudioDestination, readAudioPriority } from "../../speech/voiceConsent";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { getClientSettings, updateClientSettings } from "../../hooks/useSettings";
 import { VoiceSettingsPanel } from "./VoiceSettingsPanel";
@@ -47,6 +47,8 @@ vi.mock("../../state/environments", async (importOriginal) => {
 });
 
 const id = EnvironmentId.make("voice-host");
+const environmentEntry = { kind: "environment", environmentId: id } as const;
+const listed = () => (readAudioPriority() ?? []).map((grant) => grant.destination);
 
 async function withVoicePanel(
   route: (url: URL, request: RequestInfo | URL, init?: RequestInit) => Promise<Response> | null,
@@ -104,14 +106,12 @@ it("cancelling a provider's setup keeps the current destination and writes nothi
       });
     },
     async (screen) => {
-      const destination = screen.getByRole("combobox", { name: "Transcribe with" });
-      await expect.element(destination).toHaveTextContent("Laptop");
-      await destination.click();
+      await screen.getByRole("combobox", { name: "Add destination" }).click();
       await page.getByRole("option", { name: "OpenAI via Laptop" }).click();
       const dialog = page.getByRole("dialog");
       await dialog.getByRole("button", { name: "Cancel" }).click();
       await expect.element(dialog).not.toBeInTheDocument();
-      await expect.element(destination).toHaveTextContent("Laptop");
+      expect(listed()).toEqual([environmentEntry]);
       expect(writes).toEqual([]);
     },
   );
@@ -136,8 +136,7 @@ it("enables the chosen provider only after a successful setup", async () => {
       });
     },
     async (screen) => {
-      const destination = screen.getByRole("combobox", { name: "Transcribe with" });
-      await destination.click();
+      await screen.getByRole("combobox", { name: "Add destination" }).click();
       await page.getByRole("option", { name: "OpenAI via Laptop" }).click();
       const dialog = page.getByRole("dialog");
       await dialog.getByRole("combobox", { name: "OpenAI API key source" }).click();
@@ -146,17 +145,21 @@ it("enables the chosen provider only after a successful setup", async () => {
       await userEvent.keyboard("{Enter}");
       await expect.element(dialog.getByRole("alert")).toBeVisible();
       expect(writes).toEqual([]);
+      expect(listed()).toEqual([environmentEntry]);
       await expect.element(dialog.getByRole("button", { name: "Save and enable" })).toBeEnabled();
       await dialog.getByLabelText("OpenAI API key reference").click();
       await userEvent.keyboard("{Enter}");
       await expect.element(dialog).not.toBeInTheDocument();
-      await expect.element(destination).toHaveTextContent("OpenAI via Laptop");
+      expect(listed()).toEqual([
+        environmentEntry,
+        { kind: "cloud", provider: "openai", environmentId: id },
+      ]);
       expect(writes).toEqual([{ key: { provider: "work", reference: "op://Work/Voice/key" } }]);
     },
   );
 });
 
-it("uses a provider's saved key without writing it, and turns dictation off", async () => {
+it("lists a provider with a saved key, then reorders, removes and turns off", async () => {
   chooseAudioDestination({ kind: "environment", environmentId: id });
   await withVoicePanel(
     (url) =>
@@ -164,17 +167,22 @@ it("uses a provider's saved key without writing it, and turns dictation off", as
         ? Promise.resolve(Response.json({ openai: false, xai: true }))
         : null,
     async (screen) => {
-      const destination = screen.getByRole("combobox", { name: "Transcribe with" });
-      await destination.click();
+      await screen.getByRole("combobox", { name: "Add destination" }).click();
       await page.getByRole("option", { name: "Grok Voice Transcribe via Laptop" }).click();
       await page
         .getByRole("dialog")
         .getByRole("button", { name: "Use Grok Voice Transcribe" })
         .click();
-      await expect.element(destination).toHaveTextContent("Grok Voice Transcribe via Laptop");
-      await destination.click();
-      await page.getByRole("option", { name: "Off", exact: true }).click();
-      await expect.element(destination).toHaveTextContent("Off");
+      const grok = { kind: "cloud", provider: "xai", environmentId: id } as const;
+      await vi.waitFor(() => expect(listed()).toEqual([environmentEntry, grok]));
+      await screen
+        .getByRole("button", { name: "Move Grok Voice Transcribe via Laptop up" })
+        .click();
+      expect(listed()).toEqual([grok, environmentEntry]);
+      await screen.getByRole("button", { name: "Remove Laptop", exact: true }).click();
+      expect(listed()).toEqual([grok]);
+      await screen.getByRole("button", { name: "Turn off" }).click();
+      expect(readAudioPriority()).toEqual([]);
     },
   );
 });
@@ -201,8 +209,7 @@ it("finishes an OpenRouter sign-in with a pasted code", async () => {
       });
     },
     async (screen) => {
-      const destination = screen.getByRole("combobox", { name: "Transcribe with" });
-      await destination.click();
+      await screen.getByRole("combobox", { name: "Add destination" }).click();
       await page.getByRole("option", { name: "OpenRouter via Laptop" }).click();
       const dialog = page.getByRole("dialog");
       await dialog.getByRole("button", { name: "Sign in with OpenRouter" }).click();
@@ -210,7 +217,12 @@ it("finishes an OpenRouter sign-in with a pasted code", async () => {
       await dialog.getByRole("button", { name: "Finish" }).click();
       await expect.element(dialog).not.toBeInTheDocument();
       expect(codes).toEqual([{ state: "test-state", code: "test-code" }]);
-      await expect.element(destination).toHaveTextContent("OpenRouter via Laptop");
+      await vi.waitFor(() =>
+        expect(listed()).toEqual([
+          environmentEntry,
+          expect.objectContaining({ provider: "openrouter", environmentId: id }),
+        ]),
+      );
     },
     // OpenRouter asks for a pasted code only when it can't return to an https or localhost server.
     "http://192.0.2.1",

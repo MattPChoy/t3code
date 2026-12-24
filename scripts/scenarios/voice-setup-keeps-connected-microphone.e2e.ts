@@ -107,10 +107,10 @@ test(
     const threadPath = new URL(await browser.url()).pathname;
     const voice = screen.getByRole("button", "Start voice input");
     await voice.tap();
-    const destination = screen.getByRole("combobox", "Transcribe with");
+    const destination = screen.getByRole("combobox", "Add destination");
     await destination.tap();
-    // The only paired environment is the first choice after Off.
-    await screen.getByRole("option").nth(1).tap();
+    // The only paired environment is the first choice.
+    await screen.getByRole("option").nth(0).tap();
     await app.open(threadPath);
     await voice.tap();
 

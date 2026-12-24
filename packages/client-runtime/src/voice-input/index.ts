@@ -41,11 +41,22 @@ export {
 } from "./environment.ts";
 export {
   activeAudioChoice,
+  activeAudioPriority,
+  addAudioGrant,
   AudioChoice,
   AudioDestination,
   AudioGrant,
+  AudioPriority,
+  AudioPriorityChoice,
+  audioPriorityFromChoice,
+  moveAudioGrant,
   pendingAudioGrant,
+  pickAudioGrant,
+  removeAudioGrant,
+  replaceAudioGrant,
+  sameAudioDestination,
   VOICE_AUDIO_GRANT_STORAGE_KEY,
+  VOICE_AUDIO_PRIORITY_STORAGE_KEY,
   voiceAudioGrantSavedKey,
 } from "./destination.ts";
 export { openSpeechStream } from "./stream.ts";

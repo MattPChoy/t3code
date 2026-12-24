@@ -81,6 +81,8 @@ type SpeechControlsProps = {
   state: VoiceInputState;
   rawAudio?: boolean | undefined;
   shortcutLabel?: string | null | undefined;
+  /** Where the audio will be transcribed. */
+  destinationLabel?: string | null | undefined;
   disabled?: boolean | undefined;
   /** Compact matches the `xs` buttons beside text-field editors. */
   size?: "default" | "compact" | undefined;
@@ -129,6 +131,10 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
             m,
           ).status ?? "");
   const showsShortcut = (idle || recording) && props.shortcutLabel;
+  const target =
+    !props.rawAudio && props.destinationLabel
+      ? gt`Transcribing on ${{ destination: props.destinationLabel }}`
+      : undefined;
   const onClick = () => {
     if (recording) props.onStop();
     else if (idle && !props.disabled) props.onStart();
@@ -142,6 +148,7 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
           size={props.size === "compact" ? "icon-xs" : "icon-sm"}
           variant="ghost"
           aria-label={label}
+          aria-description={target}
           aria-busy={!idle && !recording ? true : undefined}
           aria-disabled={!idle && !recording ? true : undefined}
           disabled={idle && props.disabled}
@@ -158,6 +165,7 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
             {label}
             {showsShortcut ? ` (${props.shortcutLabel})` : ""}
           </div>
+          {target ? <div>{target}</div> : null}
           {recording ? <div>{gt`Esc discards the recording`}</div> : null}
         </>
       }

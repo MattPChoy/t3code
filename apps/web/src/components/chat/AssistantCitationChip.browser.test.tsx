@@ -37,14 +37,26 @@ const preparedConnection = vi.hoisted(() => ({
   environmentId: "environment",
   label: "environment",
 }));
-vi.mock(import("../../state/session"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  useEnvironmentScope: () => true,
-  usePreparedConnection: ((environmentId: string | null) =>
-    environmentId === preparedConnection.environmentId
-      ? Option.some(preparedConnection)
-      : Option.none()) as never,
-}));
+vi.mock(import("../../state/session"), async (importOriginal) => {
+  const actual = await importOriginal();
+  const { Atom } = await import("effect/reactivity");
+  const granted = Atom.make(true);
+  const prepared = Atom.make(Option.some(preparedConnection));
+  return {
+    ...actual,
+    useEnvironmentScope: () => true,
+    usePreparedConnection: ((environmentId: string | null) =>
+      environmentId === preparedConnection.environmentId
+        ? Option.some(preparedConnection)
+        : Option.none()) as never,
+    sessionHasScope: () => true,
+    environmentSession: {
+      ...actual.environmentSession,
+      sessionStateAtom: (() => granted) as never,
+      preparedConnectionValueAtom: (() => prepared) as never,
+    },
+  };
+});
 vi.mock(import("../../state/environments"), async (importOriginal) => ({
   ...(await importOriginal()),
   useEnvironment: ((environmentId: string | null) =>
@@ -55,6 +67,7 @@ vi.mock(import("../../state/presentation"), async (importOriginal) => {
   const { Atom } = await import("effect/reactivity");
   const envPresentation = Atom.make({
     entry: { target: { label: environment.environmentId } },
+    connection: { phase: "connected" },
     serverConfig: environment.serverConfig,
   });
   const emptyPresentation = Atom.make(null);

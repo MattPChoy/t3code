@@ -43,9 +43,10 @@ import {
   runEnvironmentSpeech,
 } from "../../speech/runEnvironmentSpeech";
 import {
-  chooseAudioDestination,
-  pendingCloudAudioChoice,
-  useAudioChoice,
+  addAudioDestination,
+  pendingCloudAudioDestination,
+  updateAudioDestination,
+  useAudioPriority,
 } from "../../speech/voiceConsent";
 import type { EnvironmentPresentation } from "../../state/environments";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
@@ -128,6 +129,23 @@ function ModelPicker({
   );
 }
 
+/** The highest-ranked OpenRouter entry for an environment, optionally for one model. */
+function useOpenRouterEntry(
+  environmentId: EnvironmentPresentation["environmentId"],
+  model?: string,
+) {
+  for (const { id, destination } of useAudioPriority() ?? []) {
+    if (
+      destination.kind === "cloud" &&
+      destination.provider === "openrouter" &&
+      destination.environmentId === environmentId &&
+      (model === undefined || destination.model === model)
+    )
+      return { id, destination };
+  }
+  return undefined;
+}
+
 /** The OpenRouter model dictation uses, chosen once OpenRouter is set up on the environment. */
 export function OpenRouterDictationModel({
   environmentId,
@@ -138,6 +156,7 @@ export function OpenRouterDictationModel({
 }) {
   const prepared = Option.getOrNull(usePreparedConnection(environmentId));
   const canUse = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const entryId = useOpenRouterEntry(environmentId, model)?.id;
   const [models, reload] = useCloudRead(canUse ? prepared : null, getCloudSpeechModels);
   const listed = AsyncResult.isSuccess(models) ? (models.value?.models ?? null) : null;
   if (listed)
@@ -148,8 +167,8 @@ export function OpenRouterDictationModel({
         current={model}
         disabled={false}
         onChange={(next) => {
-          if (next && next !== model)
-            chooseAudioDestination({
+          if (next && next !== model && entryId)
+            updateAudioDestination(entryId, {
               kind: "cloud",
               provider: "openrouter",
               environmentId,
@@ -192,12 +211,8 @@ export function CloudVoiceConfiguration({
   const canManage = useEnvironmentScope(id, AuthSettingsWriteScope);
   const canUseReferences = useEnvironmentScope(id, AuthProvidersManageScope);
   const [presence, refresh] = useCloudRead(canUse ? prepared : null, getCloudSpeechKeys);
-  const choice = useAudioChoice();
-  const grant = choice === "off" ? null : choice;
-  const currentModel =
-    active && grant?.destination.kind === "cloud" && grant.destination.provider === "openrouter"
-      ? grant.destination.model
-      : undefined;
+  const openRouterEntry = useOpenRouterEntry(id);
+  const currentModel = active ? openRouterEntry?.destination.model : undefined;
   const [remove, setRemove] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -243,7 +258,7 @@ export function CloudVoiceConfiguration({
           model: currentModel ?? DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
         }
       : { kind: "cloud", provider: provider as "openai" | "xai", environmentId: id };
-  const enable = () => chooseAudioDestination(destination());
+  const enable = () => addAudioDestination(destination());
   const canSubmit = routed ? keyReady && (!active || keyChanged) : credential !== undefined;
 
   const saveKey = async (value: SettingsSecretValue | null, thenEnable: boolean) => {
@@ -251,7 +266,7 @@ export function CloudVoiceConfiguration({
     setError("");
     setBusy(true);
     try {
-      const commit = thenEnable ? pendingCloudAudioChoice(destination()) : null;
+      const commit = thenEnable ? pendingCloudAudioDestination(destination(), "add") : null;
       await runEnvironmentSpeech(setCloudSpeechKey(prepared, provider, value));
       refresh();
       commit?.();
@@ -440,7 +455,9 @@ export function CloudVoiceConfiguration({
               </p>
             ) : (
               <p className="text-sm text-muted-foreground">
-                <T>This choice applies only to this device. Choose Off to stop sharing.</T>
+                <T>
+                  This choice applies only to this device. Remove the destination to stop sharing.
+                </T>
               </p>
             )}
           </DialogPanel>

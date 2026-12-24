@@ -24,7 +24,8 @@ import { VoiceLevelLine } from "./VoiceLevelLine";
 export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean }) {
   const gt = useGT();
   const m = useMessages();
-  const { session } = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
+  const destination = useVoiceTranscriptionDestination();
+  const { session } = useRetainedVoiceInputSession(destination);
   const { state, target } = useVoiceInputSessionSnapshot(session);
   const presented = useVoiceOwnerPresented(target?.ownerKey ?? null);
   // The draft's own composer shows this note while it is on screen; off screen it shows here.
@@ -35,6 +36,10 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
   if (hidden || !session || !target || state.phase === "idle" || presented) return null;
   const recording = state.phase === "recording";
   const threadLabel = target.label ?? gt`Untitled thread`;
+  const transcribingOn =
+    !target.attachRecording && destination.label
+      ? gt`Transcribing on ${{ destination: destination.label }}`
+      : null;
   const status =
     target.attachRecording && state.phase === "transcribing"
       ? gt`Saving…`
@@ -77,9 +82,15 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
                 className="shrink-0"
               />
             }
-            label={threadLabel}
+            label={
+              <>
+                <div>{threadLabel}</div>
+                {transcribingOn ? <div>{transcribingOn}</div> : null}
+              </>
+            }
           >
             <span className="sr-only">{threadLabel}</span>
+            {transcribingOn ? <span className="sr-only">{transcribingOn}</span> : null}
             <VoiceLevelLine
               subscribe={session.subscribeLevel}
               history={session.getLevelHistory()}

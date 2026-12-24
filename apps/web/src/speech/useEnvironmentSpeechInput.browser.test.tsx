@@ -1,8 +1,10 @@
-import { useLayoutEffect } from "react";
+import { RegistryContext } from "@effect/atom-react";
+import { useContext, useLayoutEffect } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import { EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_CLIENT_SETTINGS, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
@@ -20,9 +22,11 @@ import type { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
 import { useEnvironmentSpeechInput } from "./useEnvironmentSpeechInput";
 import {
   chooseAudioDestination,
+  addAudioDestination,
   chooseTranscriptCleanup,
   bindAudioGrant,
-  pendingCloudAudioChoice,
+  pendingCloudAudioDestination,
+  readAudioPriority,
 } from "./voiceConsent";
 import { writeBrowserClientSettings } from "../clientPersistenceStorage";
 
@@ -59,15 +63,33 @@ const mocks = vi.hoisted(() => ({
   appleSpeech: false,
   storedDraft: "" as string | null,
   renders: 0,
+  registry: undefined as AtomRegistry.AtomRegistry | undefined,
   onLevel: undefined as ((level: number) => void) | undefined,
 }));
 
 vi.mock("../components/sidebar/mainAppLocation", () => ({
   useCloseAppModal: () => () => Promise.resolve(),
 }));
-vi.mock("../state/session", () => ({
-  useEnvironmentScope: (id: string) => mocks.canDictate.has(id),
-  usePreparedConnection: (environmentId: string | null) => {
+// The mocked atoms read plain values, so a test that changes them refreshes the atoms.
+const environmentAtom = vi.hoisted(() => {
+  const atoms: Array<() => void> = [];
+  return {
+    refreshAll: () => atoms.forEach((refresh) => refresh()),
+    async family<A>(read: (environmentId: string) => A) {
+      const { Atom } = await import("effect/reactivity");
+      const revision = Atom.make(0).pipe(Atom.keepAlive);
+      atoms.push(() => mocks.registry?.update(revision, (current) => current + 1));
+      return Atom.family((environmentId: string) =>
+        Atom.make((get) => {
+          get(revision);
+          return read(environmentId);
+        }),
+      );
+    },
+  };
+});
+vi.mock("../state/session", async () => {
+  const preparedConnection = (environmentId: string | null) => {
     if (!environmentId || !mocks.connected.has(environmentId)) return Option.none();
     let prepared = mocks.prepared.get(environmentId);
     if (!prepared) {
@@ -75,35 +97,41 @@ vi.mock("../state/session", () => ({
       mocks.prepared.set(environmentId, prepared);
     }
     return Option.some(prepared);
-  },
-}));
+  };
+  return {
+    useEnvironmentScope: (id: string) => mocks.canDictate.has(id),
+    usePreparedConnection: preparedConnection,
+    sessionHasScope: (granted: boolean) => granted,
+    environmentSession: {
+      sessionStateAtom: await environmentAtom.family((id) => mocks.canDictate.has(id)),
+      preparedConnectionValueAtom: await environmentAtom.family(preparedConnection),
+    },
+  };
+});
 vi.mock("../state/clientHostEnvironment", () => ({ useIsClientHostEnvironment: () => false }));
 vi.mock("../state/environments", () => ({
   usePrimaryEnvironmentId: () => mocks.primaryEnvironmentId,
 }));
-vi.mock("../state/presentation", async () => {
-  const { Atom } = await import("effect/reactivity");
-  return {
-    environmentPresentations: {
-      presentationAtom: (environmentId: string) =>
-        Atom.make(
-          mocks.connected.has(environmentId)
-            ? {
-                entry: { target: { label: environmentId } },
-                serverConfig: {
-                  environment: {
-                    capabilities: {
-                      voiceTranscription: mocks.voiceCapable.has(environmentId),
-                      cloudVoiceTranscription: mocks.cloudVoiceCapable.has(environmentId),
-                    },
-                  },
+vi.mock("../state/presentation", async () => ({
+  environmentPresentations: {
+    presentationAtom: await environmentAtom.family((environmentId) =>
+      mocks.connected.has(environmentId)
+        ? {
+            entry: { target: { label: environmentId } },
+            connection: { phase: "connected" },
+            serverConfig: {
+              environment: {
+                capabilities: {
+                  voiceTranscription: mocks.voiceCapable.has(environmentId),
+                  cloudVoiceTranscription: mocks.cloudVoiceCapable.has(environmentId),
                 },
-              }
-            : null,
-        ),
-    },
-  };
-});
+              },
+            },
+          }
+        : null,
+    ),
+  },
+}));
 vi.mock("../hooks/useSettings", () => ({
   updateClientSettings: vi.fn(),
   getClientSettings: () => ({ ...DEFAULT_CLIENT_SETTINGS, ...mocks.settings }),
@@ -247,7 +275,8 @@ const THREAD_ENV = "thread-env";
 function setup(options: { readonly destination?: string | null } = {}) {
   mocks.settings = {};
   setDestination(options.destination ?? null);
-  if (!options.destination) localStorage.removeItem("t3code:voice-audio-grant:v1");
+  localStorage.removeItem("t3code:voice-audio-grant:v1");
+  if (!options.destination) localStorage.removeItem("t3code:voice-audio-priority:v1");
   chooseTranscriptCleanup(false);
   mocks.primaryEnvironmentId = "primary-env";
   mocks.connected = new Set(["primary-env", THREAD_ENV, "env-a", "env-b"]);
@@ -278,6 +307,7 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.draft = "";
   mocks.appleSpeech = false;
   mocks.storedDraft = "";
+  environmentAtom.refreshAll();
 }
 
 function setDestination(environmentId: string | null) {
@@ -318,7 +348,9 @@ function Probe(props: {
     }),
     commitDraft: mocks.committed,
   });
+  const registry = useContext(RegistryContext);
   useLayoutEffect(() => {
+    mocks.registry = registry;
     mocks.voice = value;
     mocks.renders++;
   });
@@ -360,7 +392,7 @@ it.each([["nothing is configured", {}]])(
     expect(mocks.committed).not.toHaveBeenCalled();
     expect(mocks.voice.state.phase).toBe("idle");
     expect(mocks.voice.transcriptionEnvironmentId).toBeNull();
-    expect(localStorage.getItem("t3code:voice-audio-grant:v1")).toBeNull();
+    expect(readAudioPriority()).toBeNull();
   },
 );
 
@@ -614,6 +646,36 @@ it("reopens setup on a running download without abandoning it", async () => {
   expect(mocks.voice.setup.downloading).toBe(false);
 });
 
+it("falls back down the list, and a recording keeps its destination when a higher one returns", async () => {
+  setup({ destination: "env-a" });
+  addAudioDestination({ kind: "environment", environmentId: EnvironmentId.make("env-b") });
+  mocks.connected.delete("env-a");
+  environmentAtom.refreshAll();
+  await using _screen = await render(<Probe />);
+  await act(() => mocks.voice.start());
+  expect(mocks.voice.state.phase).toBe("recording");
+  mocks.connected.add("env-a");
+  await act(environmentAtom.refreshAll);
+  expect(mocks.voice.state.phase).toBe("recording");
+  expect(mocks.voice.transcriptionEnvironmentId).toBe("env-b");
+  await act(() => mocks.voice.stop());
+  expect(mocks.transcribeCalls).toEqual(["env-b"]);
+  await vi.waitFor(() => expect(mocks.voice.transcriptionEnvironmentId).toBe("env-a"));
+});
+
+it.each([
+  [
+    "moves the single grant into the list",
+    JSON.stringify({ id: "old", destination: { kind: "device" } }),
+    [{ id: "old", destination: { kind: "device" } }],
+  ],
+  ["reads an unreadable grant as off, not as never chosen", "{", []],
+])("%s", (_, stored, expected) => {
+  setup();
+  localStorage.setItem("t3code:voice-audio-grant:v1", stored);
+  expect(readAudioPriority()).toEqual(expected);
+});
+
 it("revokes across windows even before the storage event and survives stale preference writes", async () => {
   setup({ destination: "env-a" });
   await using _screen = await render(<Probe />);
@@ -623,15 +685,14 @@ it("revokes across windows even before the storage event and survives stale pref
   document.body.append(other);
   try {
     const storage = other.contentWindow!.localStorage;
-    const key = "t3code:voice-audio-grant:v1";
-    const grant = JSON.parse(storage.getItem(key)!) as { id: string };
+    const key = "t3code:voice-audio-priority:v1";
+    const [grant] = JSON.parse(storage.getItem(key)!) as [{ id: string }];
     const canSend = bindAudioGrant(grant.id);
     expect(canSend()).toBe(true);
-    const saved = pendingCloudAudioChoice({
-      kind: "cloud",
-      provider: "openai",
-      environmentId: EnvironmentId.make("env-a"),
-    });
+    const saved = pendingCloudAudioDestination(
+      { kind: "cloud", provider: "openai", environmentId: EnvironmentId.make("env-a") },
+      "replace",
+    );
     expect(canSend()).toBe(true);
     storage.removeItem(key);
     saved();
@@ -652,9 +713,9 @@ it("revokes across windows even before the storage event and survives stale pref
 it("sends audio to OpenRouter only under a device grant naming the exact model", async () => {
   setup();
   mocks.cloudVoiceCapable.add("env-b");
-  const key = "t3code:voice-audio-grant:v1";
+  const key = "t3code:voice-audio-priority:v1";
   const destination = { kind: "cloud", environmentId: "env-b", provider: "openrouter" };
-  window.localStorage.setItem(key, JSON.stringify({ id: "no-model", destination }));
+  window.localStorage.setItem(key, JSON.stringify([{ id: "no-model", destination }]));
   {
     await using _screen = await render(<Probe />);
     await act(() => mocks.voice.start());
@@ -663,7 +724,7 @@ it("sends audio to OpenRouter only under a device grant naming the exact model",
   const model = "acme/transcribe-1";
   window.localStorage.setItem(
     key,
-    JSON.stringify({ id: "model", destination: { ...destination, model } }),
+    JSON.stringify([{ id: "model", destination: { ...destination, model } }]),
   );
   await using _screen = await render(<Probe />);
   await act(() => mocks.voice.start());
@@ -709,10 +770,12 @@ it("keeps a raw recording when the transcription connection changes", async () =
     await act(() => mocks.voice.start());
     expect(mocks.voice.state.phase).toBe("recording");
     mocks.connected.delete("env-a");
+    await act(environmentAtom.refreshAll);
     await screen.rerender(<Probe acceptsAudio />);
     expect(mocks.voice.state.phase).toBe("recording");
     mocks.connected.add("env-a");
     mocks.prepared.delete("env-a");
+    await act(environmentAtom.refreshAll);
     await screen.rerender(<Probe acceptsAudio />);
     expect(mocks.voice.state.phase).toBe("recording");
     using _fetch = stubGlobal("fetch", async () => {
