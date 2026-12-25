@@ -782,6 +782,14 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "speech-save-recordings",
+    title: msg("Save recordings for training"),
+    to: "/settings/voice",
+    searchTerms: [
+      msg("speech voice dictation training data fine-tune accent transcripts export dataset"),
+    ],
+  },
+  {
     id: "speech-models",
     title: msg("Transcription models"),
     to: "/settings/voice",

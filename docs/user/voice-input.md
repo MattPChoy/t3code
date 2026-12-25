@@ -51,6 +51,14 @@ The **Model** line downloads the selected model. To pick another, open **Advance
 - **Silence filtering & filler removal**: Skip silence (on by default) and strip hesitation words.
 - **Transcript cleanup** (off by default): Sends the finished transcript and surrounding draft text (never audio) to your [text generation model](./text-generation.md) (or a dedicated **Cleanup model**) to fix punctuation, numbers, and spoken self-corrections (optionally using a custom **Correction cue** like "scratch that"). Press **Skip** during cleanup to insert raw text.
 
+## Training data
+
+To fine-tune a speech model on your own voice, turn on recording for an environment in **Settings → Voice → Training data**. It is off by default.
+
+While it is on, that environment saves the audio and transcript of dictation it transcribes, **from every device that dictates to it**, including dictation it sends to a cloud provider. Dictation transcribed on your device is not saved there, and neither is dictation translated to English.
+
+Review and correct the transcripts, then select **Export dataset**. The export is a folder on the environment, under `userdata/speech/exports/` in its T3 data directory (`~/.t3` by default). Follow the [training guide](../../scripts/speech-finetune/README.md) to train on it. T3 Code cannot load the resulting model for dictation.
+
 ## Microphones and testing
 
 - **Microphone priority**: Rank built-in, wired, Bluetooth, and CarPlay (iOS) devices—T3 Code uses the first connected device in the list. On web and desktop the list is in **Settings → Voice → Advanced → Microphone**; on mobile it is in **Settings → Voice**.

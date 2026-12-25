@@ -98,6 +98,13 @@ import {
   EnvironmentSpeechModelUnloadTimeoutRequest,
   EnvironmentSpeechPostProcessingRequest,
   EnvironmentSpeechPostProcessingResult,
+  EnvironmentSpeechRecordings,
+  EnvironmentSpeechRecordingsDeleteRequest,
+  EnvironmentSpeechRecordingsExport,
+  EnvironmentSpeechRecordingUpdateRequest,
+  SpeechRecording,
+  SpeechRecordingId,
+  SpeechRecordingsSummary,
   EnvironmentSpeechStatus,
   EnvironmentSpeechTranscriptionResult,
 } from "./speech.ts";
@@ -1070,6 +1077,44 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
       headers: OptionalBearerHeaders,
       payload: EnvironmentSpeechModelRequest,
       success: EnvironmentSpeechModels,
+      error: [...EnvironmentScopedOperationErrors, EnvironmentRequestInvalidError],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.get("recordings", "/api/voice/recordings", {
+      headers: OptionalBearerHeaders,
+      success: EnvironmentSpeechRecordings,
+      error: [...EnvironmentScopedOperationErrors, EnvironmentRequestInvalidError],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.get("recordingAudio", "/api/voice/recordings/:id/audio", {
+      headers: OptionalBearerHeaders,
+      params: Schema.Struct({ id: SpeechRecordingId }),
+      success: Schema.Uint8Array.pipe(HttpApiSchema.asUint8Array({ contentType: "audio/wav" })),
+      error: [...EnvironmentScopedOperationErrors, EnvironmentRequestInvalidError],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("updateRecording", "/api/voice/recordings/update", {
+      headers: OptionalBearerHeaders,
+      payload: EnvironmentSpeechRecordingUpdateRequest,
+      success: SpeechRecording,
+      error: [...EnvironmentScopedOperationErrors, EnvironmentRequestInvalidError],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("deleteRecordings", "/api/voice/recordings/delete", {
+      headers: OptionalBearerHeaders,
+      payload: EnvironmentSpeechRecordingsDeleteRequest,
+      success: SpeechRecordingsSummary,
+      error: [...EnvironmentScopedOperationErrors, EnvironmentRequestInvalidError],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("exportRecordings", "/api/voice/recordings/export", {
+      headers: OptionalBearerHeaders,
+      success: EnvironmentSpeechRecordingsExport,
       error: [...EnvironmentScopedOperationErrors, EnvironmentRequestInvalidError],
     }).middleware(EnvironmentAuthenticatedAuth),
   )

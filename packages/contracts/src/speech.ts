@@ -444,3 +444,60 @@ export const SpeechStreamEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("error"), message: Schema.String }),
 ]);
 export type SpeechStreamEvent = typeof SpeechStreamEvent.Type;
+
+/** Sortable: UTC timestamp, then random. Also the file name, so the shape is enforced. */
+export const SpeechRecordingId = Schema.String.check(
+  Schema.isPattern(/^\d{8}T\d{9}Z-[0-9a-f]{8}$/),
+);
+
+export const SpeechRecording = Schema.Struct({
+  id: SpeechRecordingId,
+  createdAt: Schema.String,
+  durationSeconds: Schema.Number,
+  source: Schema.Literals(["local", "cloud"]),
+  modelId: Schema.optionalKey(Schema.String),
+  language: Schema.optionalKey(Schema.String),
+  /** What the model returned and dictation inserted. */
+  transcript: Schema.String,
+  /** The training label: the transcript until someone corrects it. */
+  text: Schema.String,
+  reviewed: Schema.Boolean,
+});
+export type SpeechRecording = typeof SpeechRecording.Type;
+
+export const SpeechRecordingsSummary = Schema.Struct({
+  count: Schema.Int,
+  reviewedCount: Schema.Int,
+  totalBytes: Schema.Int,
+  totalSeconds: Schema.Number,
+});
+export type SpeechRecordingsSummary = typeof SpeechRecordingsSummary.Type;
+
+export const EnvironmentSpeechRecordings = Schema.Struct({
+  summary: SpeechRecordingsSummary,
+  /** Newest first. */
+  recordings: Schema.Array(SpeechRecording),
+});
+export type EnvironmentSpeechRecordings = typeof EnvironmentSpeechRecordings.Type;
+
+export const EnvironmentSpeechRecordingUpdateRequest = Schema.Struct({
+  id: SpeechRecordingId,
+  text: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(100_000))),
+  reviewed: Schema.optionalKey(Schema.Boolean),
+});
+export type EnvironmentSpeechRecordingUpdateRequest =
+  typeof EnvironmentSpeechRecordingUpdateRequest.Type;
+
+export const EnvironmentSpeechRecordingsDeleteRequest = Schema.Union([
+  Schema.Struct({ ids: Schema.Array(SpeechRecordingId) }),
+  Schema.Struct({ all: Schema.Literal(true) }),
+]);
+export type EnvironmentSpeechRecordingsDeleteRequest =
+  typeof EnvironmentSpeechRecordingsDeleteRequest.Type;
+
+export const EnvironmentSpeechRecordingsExport = Schema.Struct({
+  /** Folder on the environment; omitted for callers without filesystem read access. */
+  path: Schema.optionalKey(Schema.String),
+  count: Schema.Int,
+});
+export type EnvironmentSpeechRecordingsExport = typeof EnvironmentSpeechRecordingsExport.Type;

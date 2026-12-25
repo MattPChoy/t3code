@@ -46,6 +46,7 @@ import { nativeSpeechLanguage } from "./nativeLanguage.ts";
 import { SILERO_VAD } from "./silero.ts";
 import { isSpeechPlatformSupported } from "./platform.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
+import * as SpeechRecordingStore from "./SpeechRecordingStore.ts";
 
 const PREPARED_MODEL_IDLE_MS = 5 * 60_000;
 
@@ -235,6 +236,7 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const store = yield* SpeechModelStore.SpeechModelStore;
   const cleanupTagger = yield* SpeechCleanupTagger.SpeechCleanupTagger;
+  const recordings = yield* SpeechRecordingStore.SpeechRecordingStore;
   const nativeRuntime = yield* NativeSpeechRuntime;
   const decodeVoice = yield* makeVoiceDecoder;
   const scope = yield* Effect.scope;
@@ -836,13 +838,23 @@ const make = Effect.gen(function* () {
               vocabularyFor(inference).length > 0 ? [] : customWords,
               options.speechCustomWords,
             );
-            return yield* finalizeTranscript(
+            const transcript = yield* finalizeTranscript(
               correct(result.text),
               options,
               translateToEnglish ? "en" : language === "auto" ? undefined : language,
               definition.id,
               customWords,
             );
+            // A translation is not what was said, so it cannot label the audio.
+            if (!translateToEnglish)
+              yield* recordings.record({
+                audio: { samples: [pcm] },
+                transcript,
+                source: "local",
+                modelId: definition.id,
+                language: language === "auto" ? undefined : language,
+              });
+            return transcript;
           }).pipe(
             Effect.ensuring(
               Effect.sync(() => {
@@ -958,6 +970,8 @@ const make = Effect.gen(function* () {
     };
     // Audio already fed is kept only for the final pass or while a CPU restart is still possible.
     const received: Float32Array[] = [];
+    // The whole recording, held only while this environment saves recordings.
+    const recorded: Float32Array[] = [];
     let retriedOnCpu = false;
     const shouldRetainForRetry = () =>
       !retriedOnCpu && canRetryOnCpu(settings.speechAcceleration, streamModel);
@@ -1015,6 +1029,7 @@ const make = Effect.gen(function* () {
             });
           const pcm = decodeSpeechPcm(bytes, wire.audioEncoding);
           if (finalPass() || shouldRetainForRetry()) received.push(pcm);
+          if (settings.speechSaveRecordings) recorded.push(pcm);
           let update: Awaited<ReturnType<LoadedModel["feed"]>> | undefined;
           try {
             update = await streamModel.feed(pcm);
@@ -1087,6 +1102,18 @@ const make = Effect.gen(function* () {
             definition.id,
             customWords,
           ),
+        ),
+        Effect.tap((transcript) =>
+          // A translation is not what was said, so it cannot label the audio.
+          recorded.length === 0 || translateToEnglish
+            ? Effect.void
+            : recordings.record({
+                audio: { samples: recorded },
+                transcript,
+                source: "local",
+                modelId: definition.id,
+                language: language === "auto" ? undefined : language,
+              }),
         ),
       ),
     };

@@ -5,20 +5,27 @@ import {
   type PreparedConnection,
 } from "@t3tools/client-runtime/connection";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import type { EnvironmentSpeechModel, EnvironmentSpeechStatus } from "@t3tools/contracts/speech";
+import * as Option from "effect/Option";
 import { useState } from "react";
 import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
-import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
+import {
+  __setClientSettingsForTests,
+  getClientSettings,
+  useUpdateEnvironmentSettings,
+} from "../../hooks/useSettings";
 import { readBrowserClientSettings } from "../../clientPersistenceStorage";
 import { chooseRecordingMicrophone } from "../../speech/browserMicrophones";
 import {
   useEnvironmentSpeechInput,
   useVoiceTranscriptionDestination,
 } from "../../speech/useEnvironmentSpeechInput";
-import { useEnvironmentScope } from "../../state/session";
+import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
+import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { toastManager } from "../ui/toast";
 import {
   SettingsScopeProvider,
@@ -29,6 +36,8 @@ import { VoiceSettingsPanel } from "./VoiceSettingsPanel";
 
 vi.mock(import("../../speech/useEnvironmentSpeechInput"), { spy: true });
 vi.mock(import("../../state/session"), { spy: true });
+vi.mock(import("../../state/environments"), { spy: true });
+vi.mock(import("../../hooks/useSettings"), { spy: true });
 vi.mock(import("./SettingsScopeContext"), { spy: true });
 
 // The real connection runtime authorizes relay requests with a signed-in cloud session.
@@ -716,4 +725,105 @@ it("keeps Refresh microphones live while a project is selected", async () => {
   const refresh = screen.getByRole("button", { name: "Refresh microphones" });
   await expect.element(refresh).toBeInTheDocument();
   expect(refresh.element().closest("[inert]")).toBeNull();
+});
+
+it("lets an opted-in environment's recordings be switched on, corrected, and exported", async () => {
+  const target = new PrimaryConnectionTarget({
+    environmentId: EnvironmentId.make("voice-training"),
+    label: "Laptop",
+    httpBaseUrl: window.location.origin,
+    wsBaseUrl: "ws://localhost",
+  });
+  const prepared = { ...target, target, socketUrl: target.wsBaseUrl, httpAuthorization: null };
+  const environment = (capable: boolean) =>
+    ({
+      environmentId: target.environmentId,
+      label: target.label,
+      connection: { phase: "connected" },
+      serverConfig: {
+        settings: DEFAULT_SERVER_SETTINGS,
+        availableEditors: [],
+        environment: {
+          platform: { os: "linux", arch: "x64" },
+          capabilities: capable ? { voiceTrainingRecordings: true } : {},
+        },
+      },
+    }) as unknown as EnvironmentPresentation;
+  let capable = false;
+  using _environments = vi.mocked(useEnvironments).mockImplementation(() => ({
+    environments: [environment(capable)],
+    isReady: true,
+    networkStatus: "online",
+    presentationById: new Map(),
+  }));
+  using _scope = vi.mocked(useEnvironmentScope).mockReturnValue(true);
+  using _prepared = vi.mocked(usePreparedConnection).mockReturnValue(Option.some(prepared));
+  using _destination = vi.mocked(useVoiceTranscriptionDestination).mockImplementation(() => ({
+    environmentId: target.environmentId,
+    label: target.label,
+    grantId: "test",
+    prepared: null,
+  }));
+  const updateSettings = vi.fn();
+  using _update = vi.mocked(useUpdateEnvironmentSettings).mockReturnValue(updateSettings);
+  const recording = {
+    id: "20261224T101500000Z-0a1b2c3d",
+    createdAt: "2026-12-24T10:15:00.000Z",
+    durationSeconds: 4,
+    source: "local",
+    transcript: "Ship the bill tonight.",
+    text: "Ship the bill tonight.",
+    reviewed: false,
+  };
+  const updates: unknown[] = [];
+  const fetch = globalThis.fetch;
+  using _network = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input, window.location.href);
+    if (url.pathname === "/api/voice/recordings")
+      return Promise.resolve(
+        Response.json({
+          summary: { count: 1, reviewedCount: 0, totalBytes: 2048, totalSeconds: 4 },
+          recordings: [recording],
+        }),
+      );
+    if (url.pathname === "/api/voice/recordings/update")
+      return new Request(input, init).json().then((body) => {
+        updates.push(body);
+        return Response.json({ ...recording, ...(body as object) });
+      });
+    if (url.pathname === "/api/voice/recordings/export")
+      return Promise.resolve(Response.json({ path: "/data/speech/exports/1", count: 1 }));
+    return fetch(input, init);
+  });
+  const panel = () => (
+    <SettingsScopeProvider search={{}} onChange={() => {}}>
+      <VoiceSettingsPanel />
+    </SettingsScopeProvider>
+  );
+  await using screen = await render(panel());
+  await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
+  const toggle = screen.getByRole("switch", { name: "Save recordings for training" });
+  await expect.element(screen.getByRole("button", { name: "Refresh microphones" })).toBeVisible();
+  expect(toggle.query()).toBeNull();
+
+  capable = true;
+  await screen.rerender(panel());
+  await expect.element(toggle).toBeInTheDocument();
+  (toggle.element() as HTMLElement).focus();
+  await userEvent.keyboard(" ");
+  expect(updateSettings).toHaveBeenCalledWith({ speechSaveRecordings: true });
+
+  await userEvent.click(screen.getByRole("button", { name: "Review recordings" }));
+  const label = screen.getByRole("textbox", { name: "Transcript label" });
+  await userEvent.fill(label, "Ship the build tonight.");
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .element(screen.getByRole("checkbox", { name: "Reviewed", exact: true }))
+    .toBeChecked();
+  expect(updates).toEqual([{ id: recording.id, text: "Ship the build tonight.", reviewed: true }]);
+
+  await userEvent.click(screen.getByRole("button", { name: "Export dataset" }));
+  await expect
+    .element(screen.getByText("Exported 1 recording to /data/speech/exports/1"))
+    .toBeVisible();
 });

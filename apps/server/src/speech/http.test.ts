@@ -61,6 +61,7 @@ import * as SourceControlProviderRegistry from "../sourceControl/SourceControlPr
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { speechHttpApiLayer } from "./http.ts";
+import * as SpeechRecordingFixtures from "../../testkit/SpeechRecordingFixtures.ts";
 import * as MathSpeech from "./MathSpeech.ts";
 import * as OpenRouterSignIn from "./OpenRouterSignIn.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -209,6 +210,7 @@ const makeVoiceRoutes = (options: {
     Layer.provide(makeLocalSpeechSynthesis(options.local)),
     Layer.provide(makeSpeechSynthesisStreams(options.streams)),
     Layer.provide(options.speechLayer ?? makeSpeechService(options.speech)),
+    Layer.provide(SpeechRecordingFixtures.layer),
     Layer.provide(options.auth),
     Layer.provide(baseDependencies),
   );
@@ -695,6 +697,7 @@ effectIt.effect(
           ),
         ),
         Layer.provide(serverSettingsLayer),
+        Layer.provide(SpeechRecordingFixtures.layer),
         Layer.provide(NodeServices.layer),
         Layer.orDie,
       );
